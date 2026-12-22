@@ -3,7 +3,8 @@
 Backups you never tested are not backups. pgsafe takes them, restores them, and
 tells you when they are broken.
 
-**Status:** early development. Every command exits with an error until it is implemented.
+**Status:** early development. `backup` and `list` work. The other commands exit with
+an error until they are implemented.
 
 ## Development
 
@@ -38,6 +39,19 @@ One YAML file describes what to back up and where. Start from an example:
 Settings ending in `_env` hold the **name** of an environment variable, never the
 secret itself. Unknown settings are errors, so a typo can't be silently ignored.
 
+## Usage
+
+`pg_dump` and `psql` must be installed, and `pg_dump` must be at least as new as the
+server.
+
+```bash
+uv run --env-file .env pgsafe backup --config examples/pgsafe.dev.yaml
+uv run --env-file .env pgsafe list --config examples/pgsafe.dev.yaml
+```
+
+Each backup is a `.dump` file (`.dump.age` if encrypted) with a `.manifest.json` next to
+it. The manifest is written last, so a dump without one is unfinished and isn't listed.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -45,4 +59,4 @@ secret itself. Unknown settings are errors, so a typo can't be silently ignored.
 | 0 | OK |
 | 1 | Backup failed |
 | 2 | Verification failed |
-| 3 | Config error |
+| 3 | Config error or mistyped command |
