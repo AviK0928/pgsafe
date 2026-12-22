@@ -25,8 +25,8 @@ verify:
 retention:
   keep_last: 3
   keep_daily: 7
-  keep_weekly: 4
-  keep_monthly: 6
+  keep_weekly: 2
+  keep_monthly: 1
 
 encryption:
   enabled: true
