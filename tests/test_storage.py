@@ -264,3 +264,10 @@ def test_create_r2_storage() -> None:
 def test_create_r2_storage_without_secrets() -> None:
     with pytest.raises(ConfigError, match="R2_ACCESS_KEY_ID"):
         create_storage(R2_CONFIG, {})
+
+def test_s3_region_ignores_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-south-1")
+
+    client = create_s3_client("https://r2.example.com", SecretStr("test"), SecretStr("test"))
+
+    assert client.meta.region_name == "auto"

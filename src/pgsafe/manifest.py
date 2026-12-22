@@ -90,3 +90,11 @@ def list_manifests(storage: Storage, db: str | None = None) -> Iterator[Manifest
     for key in storage.list(f"{db}/" if db else ""):
         if key.endswith(MANIFEST_SUFFIX):
             yield read_manifest(storage, key)
+
+"""Load the newest manifest of one database, or None if it has no finished backup.
+    Reads only that one, so damage to an old manifest can't get in the way.
+    """
+def latest_manifest(storage: Storage, db: str) -> Manifest | None:
+    keys = (key for key in storage.list(f"{db}/") if key.endswith(MANIFEST_SUFFIX))
+    newest = max(keys, default=None)
+    return read_manifest(storage, newest) if newest else None

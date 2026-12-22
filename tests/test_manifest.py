@@ -12,6 +12,7 @@ from pgsafe.manifest import (
     Manifest,
     ManifestError,
     Verification,
+    latest_manifest,
     list_manifests,
     read_manifest,
     write_manifest,
@@ -20,7 +21,6 @@ from pgsafe.storage.base import ObjectNotFoundError
 from pgsafe.storage.local import LocalStorage
 
 CREATED_AT = datetime(2026, 12, 22, 8, 30, tzinfo=UTC)
-
 
 def make_manifest(**changes: Any) -> Manifest:
     fields: dict[str, Any] = {
@@ -34,11 +34,9 @@ def make_manifest(**changes: Any) -> Manifest:
     }
     return Manifest(**(fields | changes))
 
-
 @pytest.fixture
 def storage(tmp_path: Path) -> LocalStorage:
     return LocalStorage(tmp_path)
-
 
 def test_keys() -> None:
     manifest = make_manifest()
@@ -46,10 +44,8 @@ def test_keys() -> None:
     assert manifest.dump_key == "shop/20261222T083000Z.dump"
     assert manifest.key == "shop/20261222T083000Z.dump.manifest.json"
 
-
 def test_encrypted_key() -> None:
     assert make_manifest(encrypted=True).dump_key == "shop/20261222T083000Z.dump.age"
-
 
 def test_keys_use_utc() -> None:
     india = timezone(timedelta(hours=5, minutes=30))
@@ -57,11 +53,9 @@ def test_keys_use_utc() -> None:
 
     assert manifest.dump_key == "shop/20261222T083000Z.dump"
 
-
 def test_time_without_a_zone_is_rejected() -> None:
     with pytest.raises(ValidationError):
         make_manifest(created_at=datetime(2026, 12, 22, 8, 30))
-
 
 def test_round_trip(storage: LocalStorage) -> None:
     manifest = make_manifest(
@@ -77,10 +71,8 @@ def test_round_trip(storage: LocalStorage) -> None:
 
     assert read_manifest(storage, manifest.key) == manifest
 
-
 def test_new_backup_is_not_verified_yet() -> None:
     assert make_manifest().verification.status == "pending"
-
 
 def test_unknown_fields_from_a_newer_version_are_ignored(storage: LocalStorage) -> None:
     manifest = make_manifest()
@@ -88,7 +80,6 @@ def test_unknown_fields_from_a_newer_version_are_ignored(storage: LocalStorage) 
     storage.put_stream(manifest.key, io.BytesIO(json.dumps(data).encode()))
 
     assert read_manifest(storage, manifest.key) == manifest
-
 
 @pytest.mark.parametrize("data", [b"", b"{", b"{}"])
 def test_damaged_manifest(storage: LocalStorage, data: bytes) -> None:
@@ -98,7 +89,6 @@ def test_damaged_manifest(storage: LocalStorage, data: bytes) -> None:
     with pytest.raises(ManifestError, match="is damaged"):
         read_manifest(storage, key)
 
-
 def test_manifest_in_the_wrong_place(storage: LocalStorage) -> None:
     data = make_manifest().model_dump_json().encode()
     storage.put_stream("users/20261222T083000Z.dump.manifest.json", io.BytesIO(data))
@@ -106,11 +96,9 @@ def test_manifest_in_the_wrong_place(storage: LocalStorage) -> None:
     with pytest.raises(ManifestError, match="different backup"):
         read_manifest(storage, "users/20261222T083000Z.dump.manifest.json")
 
-
 def test_missing_manifest(storage: LocalStorage) -> None:
     with pytest.raises(ObjectNotFoundError):
         read_manifest(storage, make_manifest().key)
-
 
 def test_list_is_oldest_first_and_can_be_limited_to_one_db(storage: LocalStorage) -> None:
     newer = make_manifest(created_at=CREATED_AT + timedelta(days=1))
@@ -122,8 +110,19 @@ def test_list_is_oldest_first_and_can_be_limited_to_one_db(storage: LocalStorage
     assert list(list_manifests(storage, "shop")) == [older, newer]
     assert list(list_manifests(storage)) == [other, older, newer]
 
-
 def test_list_ignores_a_dump_without_a_manifest(storage: LocalStorage) -> None:
     storage.put_stream(make_manifest().dump_key, io.BytesIO(b"half a backup"))
 
     assert list(list_manifests(storage)) == []
+
+def test_latest_manifest(storage: LocalStorage) -> None:
+    newest = make_manifest(created_at=CREATED_AT + timedelta(days=1))
+    write_manifest(storage, newest)
+    write_manifest(storage, make_manifest(encrypted=True))
+    write_manifest(storage, make_manifest(db="shop-2", created_at=CREATED_AT + timedelta(days=2)))
+    # A damaged old manifest and a dump without a manifest must not get in the way.
+    storage.put_stream("shop/20250101T000000Z.dump.manifest.json", io.BytesIO(b"{}"))
+    storage.put_stream("shop/20270101T000000Z.dump", io.BytesIO(b"unfinished"))
+
+    assert latest_manifest(storage, "shop") == newest
+    assert latest_manifest(storage, "blog") is None

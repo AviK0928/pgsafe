@@ -25,6 +25,7 @@ _TRANSFER = TransferConfig(
 def create_s3_client(endpoint_url: str, access_key: SecretStr, secret_key: SecretStr) -> S3Client:
     return boto3.client(
         "s3",
+        region_name="auto",
         endpoint_url=endpoint_url,
         aws_access_key_id=access_key.get_secret_value(),
         aws_secret_access_key=secret_key.get_secret_value(),

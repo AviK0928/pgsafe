@@ -24,7 +24,7 @@ class Storage(Protocol):
     def get_stream(self,key:str) -> AbstractContextManager[ByteReader]:
         ...
 
-    def list(self,prefix:str) -> Iterator[str]:
+    def list(self, prefix: str = "") -> Iterator[str]:
         ...
 
     def delete(self,key:str) -> None:
