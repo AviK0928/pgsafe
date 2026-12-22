@@ -2,15 +2,17 @@ import hashlib
 import os
 import re
 import subprocess
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from importlib.metadata import version
 from tempfile import TemporaryFile
 from typing import IO, cast
 
 from pydantic import SecretStr
+from pyrage.x25519 import Recipient
 
 from pgsafe.config import DatabaseConfig
+from pgsafe.encryption import encrypting
 from pgsafe.manifest import MANIFEST_SUFFIX, Manifest, make_dump_key, write_manifest
 from pgsafe.storage.base import Storage
 
@@ -21,26 +23,32 @@ class BackupError(Exception):
 """Dump one database into storage and return its manifest.
     If anything fails, neither the dump nor the manifest is left behind.
     """
-def backup_database(database: DatabaseConfig, password: SecretStr, storage: Storage) -> Manifest:
+def backup_database(
+    database: DatabaseConfig,
+    password: SecretStr,
+    storage: Storage,
+    recipient: Recipient | None = None,
+) -> Manifest:
     env = _connection_env(database, password)
     server_version = _server_version(env)
     _check_versions(_client_version(env), server_version)
 
     created_at = datetime.now(UTC)
-    dump_key = make_dump_key(database.name, created_at, encrypted=False)
+    encrypted = recipient is not None
+    dump_key = make_dump_key(database.name, created_at, encrypted)
     try:
-        size_bytes, sha256 = _stream_dump(env, storage, dump_key)
+        size_bytes, sha256 = _stream_dump(env, storage, dump_key, recipient)
         manifest = Manifest(
             db=database.name,
             server_version=server_version,
             created_at=created_at,
             size_bytes=size_bytes,
             sha256=sha256,
-            encrypted=False,
+            encrypted=encrypted,
             pgsafe_version=version("pgsafe"),
         )
         write_manifest(storage, manifest)
-    except BaseException:
+    except BaseException:  # also clean up on Ctrl+C
         _discard(storage, dump_key)
         raise
     return manifest
@@ -95,22 +103,24 @@ def _run(command: list[str], env: dict[str, str]) -> str:
     return result.stdout
 
 """Stream pg_dump into storage and return the dump's size and sha256."""
-def _stream_dump(env: dict[str, str], storage: Storage, key: str) -> tuple[int, str]:
+def _stream_dump(
+    env: dict[str, str], storage: Storage, key: str, recipient: Recipient | None
+) -> tuple[int, str]:
     command = ["pg_dump", "--format=custom", "--no-password"]
     with (
         TemporaryFile() as errors,
-        subprocess.Popen(  # noqa: S603
+        subprocess.Popen(  # noqa: S603 - fixed command, and no shell
             command, env=env, stdout=subprocess.PIPE, stderr=errors
         ) as process,
     ):
         reader = _DumpReader(process, errors)
-        try:
-            storage.put_stream(key, reader)
-        except BaseException:
-            process.kill()
-            raise
+        with encrypting(reader, recipient) if recipient else nullcontext(reader) as body:
+            try:
+                storage.put_stream(key, body)
+            except BaseException:
+                process.kill()
+                raise
         return reader.size_bytes, reader.sha256
-
 
 class _DumpReader:
     def __init__(self, process: subprocess.Popen[bytes], errors: IO[bytes]) -> None:
