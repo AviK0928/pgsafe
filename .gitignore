@@ -1,0 +1,18 @@
+# Python
+__pycache/__
+*.py[oc]
+build/
+dist/
+*.egg-info
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local data
+.env
+/backups/
+
+# IDE and OS
+.idea/
+.DS_Store
