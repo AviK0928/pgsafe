@@ -1,0 +1,11 @@
+[Unit]
+Description=Run pgsafe every night
+
+[Timer]
+# 02:30 in India. The time zone is explicit because the VM's own clock is on UTC.
+OnCalendar=*-*-* 02:30:00 Asia/Kolkata
+# If the VM was off at that time, run as soon as it is back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

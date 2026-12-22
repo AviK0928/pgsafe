@@ -1,0 +1,20 @@
+[Unit]
+Description=Back up PostgreSQL, verify the backup and prune old ones
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/pgsafe
+# A power cut can leave these behind. An old container would block the name pgsafe-run.
+ExecStartPre=-/usr/bin/docker rm --force pgsafe-run
+ExecStartPre=/usr/bin/docker compose rm --stop --force --volumes verify
+ExecStart=/usr/bin/docker compose run --rm --name pgsafe-run pgsafe run
+# On a stop, Compose doesn't always pass SIGTERM on, and never waits for pgsafe to clean up.
+# This does both. After a normal run it finds no container, which is fine.
+ExecStopPost=-/usr/bin/docker stop pgsafe-run
+ExecStopPost=/usr/bin/docker compose rm --stop --force --volumes verify
+TimeoutStartSec=2h
+# Longer than stop_grace_period in docker-compose.yml.
+TimeoutStopSec=90s

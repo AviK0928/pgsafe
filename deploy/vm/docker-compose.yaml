@@ -1,0 +1,92 @@
+name: pgsafe
+
+services:
+  # The demo database that gets backed up. No ports: only containers in this project reach it.
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    command: ["-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${SHOP_DB_PASSWORD:?missing in .env}
+      POSTGRES_DB: shop
+    mem_limit: 256m
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    configs:
+      - source: seed
+        target: /docker-entrypoint-initdb.d/seed.sql
+    healthcheck: &healthcheck
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    logging: &logging
+      driver: local
+
+  # Started for each run and deleted afterwards. Losing its data is fine, so it skips fsync.
+  # Parallel index builds are off because they need more shared memory than Docker gives.
+  verify:
+    image: postgres:17
+    command:
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=20
+      - -c
+      - max_parallel_maintenance_workers=0
+      - -c
+      - fsync=off
+      - -c
+      - full_page_writes=off
+    environment:
+      POSTGRES_PASSWORD: ${VERIFY_DB_PASSWORD:?missing in .env}
+    mem_limit: 256m
+    healthcheck: *healthcheck
+    logging: *logging
+
+  # Only started by `docker compose run`, never by `up`.
+  pgsafe:
+    image: ghcr.io/avik0928/pgsafe:0.3.0
+    profiles: [run]
+    init: true
+    stop_grace_period: 60s
+    mem_limit: 512m
+    env_file: .env
+    environment:
+      PGSAFE_CONFIG: /etc/pgsafe.yaml
+      VERIFY_DATABASE_URL: postgresql://postgres:${VERIFY_DB_PASSWORD}@verify:5432/postgres
+      RESTORE_DATABASE_URL: postgresql://shop:${SHOP_DB_PASSWORD}@postgres:5432/shop_restored
+    volumes:
+      - ./pgsafe.yaml:/etc/pgsafe.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      verify:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  pgdata:
+
+configs:
+  seed:
+    content: |
+      CREATE TABLE orders (
+          id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          customer_email text NOT NULL,
+          status         text NOT NULL
+              CHECK (status IN ('pending', 'paid', 'shipped', 'cancelled')),
+          total_cents    integer NOT NULL CHECK (total_cents > 0),
+          created_at     timestamptz NOT NULL
+      );
+
+      INSERT INTO orders (customer_email, status, total_cents, created_at)
+      SELECT
+          'customer' || (n % 60 + 1) || '@example.com',
+          (ARRAY['pending', 'paid', 'shipped', 'cancelled'])[n % 4 + 1],
+          500 + (n * 7919) % 50000,
+          now() - n * interval '3 hours'
+      FROM generate_series(1, 500) AS n;
+
+      CREATE INDEX orders_created_at_idx ON orders (created_at);
