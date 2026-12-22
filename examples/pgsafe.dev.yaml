@@ -1,0 +1,10 @@
+# Local development config. Values ending in _env are the NAMES of environment
+# variables. The scheme is a draft until config.py exists.
+
+databases:
+  - name: shop
+    url_env: SHOP_DATABASE_URL
+
+storage:
+  type: local
+  path: ./backups
