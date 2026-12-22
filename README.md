@@ -12,7 +12,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Docker.
 ```bash
 uv sync
 cp .env.example .env
-docker compose -f docker-compose.dev.yml up -d --wait
+docker compose -f docker-compose.dev.yaml up -d --wait
 uv run pgsafe --help
 ```
 
@@ -25,8 +25,18 @@ uv run ruff check && uv run mypy src && uv run pytest
 Delete the dev database, so the next `up` seeds it again:
 
 ```bash
-docker compose -f docker-compose.dev.yml down -v
+docker compose -f docker-compose.dev.yaml down -v
 ```
+
+## Configuration
+
+One YAML file describes what to back up and where. Start from an example:
+
+- `examples/pgsafe.dev.yaml` stores backups in a local folder, for development
+- `examples/pgsafe.r2.yaml` stores backups in Cloudflare R2
+
+Settings ending in `_env` hold the **name** of an environment variable, never the
+secret itself. Unknown settings are errors, so a typo can't be silently ignored.
 
 ## Exit codes
 
