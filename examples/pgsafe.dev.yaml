@@ -3,8 +3,26 @@
 
 databases:
   - name: shop
-    url_env: SHOP_DATABASE_URL
+    host: localhost
+    port: 5432
+    dbname: shop
+    user: shop
+    password_env: SHOP_DB_PASSWORD
+    checks:
+      - name: has-orders
+        sql: SELECT 1 FROM orders LIMIT 1
+        expect: non_empty
+      - name: order-count
+        sql: SELECT count(*) FROM orders
+        expect: equals
+        value: 500
 
 storage:
-  type: local
-  path: ./backups
+  local:
+    path: ./backups
+
+verify:
+  enabled: false
+
+retention:
+  keep_last: 3

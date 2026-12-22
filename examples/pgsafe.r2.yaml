@@ -1,0 +1,38 @@
+databases:
+  - name: shop
+    host: db.example.com
+    port: 5432
+    dbname: shop
+    user: pgsafe
+    password_env: SHOP_DB_PASSWORD
+    checks:
+      - name: has-orders
+        sql: SELECT 1 FROM orders LIMIT 1
+        expect: non_empty
+
+storage:
+  r2:
+    endpoint_url: https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com
+    bucket: pgsafe-backups
+    prefix: prod
+    access_key_env: R2_ACCESS_KEY_ID
+    secret_key_env: R2_SECRET_ACCESS_KEY
+
+verify:
+  enabled: true
+  url_env: VERIFY_DATABASE_URL
+
+retention:
+  keep_last: 3
+  keep_daily: 7
+  keep_weekly: 4
+  keep_monthly: 6
+
+encryption:
+  enabled: true
+  recipient_env: AGE_RECIPIENT
+  identity_env: AGE_IDENTITY
+
+notify:
+  webhook_url_env: WEBHOOK_URL
+  heartbeat_url_env: HEARTBEAT_URL
