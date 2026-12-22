@@ -32,7 +32,7 @@ def _check_env_name(value: str) -> str:
 
 def _check_slug(value: str) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", value):
-        raise ValueError("Use only lowecase letters, digits and '-' and '_'")
+        raise ValueError("Use only lowercase letters, digits and '-' and '_'")
     return value
 
 def _check_prefix(value: str) -> str:
