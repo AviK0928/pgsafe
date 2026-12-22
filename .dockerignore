@@ -1,0 +1,7 @@
+# Ignore everything, so secrets like .env can never end up in an image.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+**/__pycache__

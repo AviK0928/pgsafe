@@ -3,7 +3,33 @@
 Backups you never tested are not backups. pgsafe takes them, restores them, and
 tells you when they are broken.
 
-**Status:** version 0.1.0. All commands work. Docker image and scheduling come next.
+**Status:** version 0.2.0. All commands work, also as a Docker image. Scheduling comes next.
+
+## Docker image
+
+`ghcr.io/avik0928/pgsafe` runs on arm64 and amd64, as a non-root user (uid 10001). It
+contains the Postgres 17 client tools, for source servers up to version 17:
+
+```bash
+docker run --rm --init --env-file .env \
+  -v "$PWD/pgsafe.yaml:/etc/pgsafe.yaml:ro" \
+  ghcr.io/avik0928/pgsafe:0.2.0 run --config /etc/pgsafe.yaml
+```
+
+- Inside a container, `localhost` is the container itself. Use names or addresses that can be
+  reached from there, in the config and in `VERIFY_DATABASE_URL`.
+- The user in the container must be able to read the config file.
+- Always use `--init`. Without it, `docker stop` has to wait and then kill pgsafe.
+
+Build it yourself and try it on the dev databases:
+
+```bash
+docker compose -f docker-compose.dev.yaml build pgsafe
+docker compose -f docker-compose.dev.yaml run --rm pgsafe run --config /etc/pgsafe.yaml
+```
+
+For newer servers, add `--build-arg PG_MAJOR=18` to the build. A release is made by pushing a
+tag such as `v0.2.0` that matches the version in `pyproject.toml`.
 
 ## Development
 

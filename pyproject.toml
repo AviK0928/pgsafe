@@ -1,6 +1,6 @@
 [project]
 name = "pgsafe"
-version = "0.1.0"
+version = "0.2.0"
 description = "Automated PostgreSQL backups that are proven to restore"
 readme = "README.md"
 authors = [{name="Aviraj Khanchi"}]

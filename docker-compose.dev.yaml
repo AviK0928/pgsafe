@@ -34,8 +34,27 @@ services:
       timeout: 3s
       retries: 30
 
+  # Only started by `docker compose run`, never by `up`.
+  pgsafe:
+    image: pgsafe:dev
+    build: .
+    profiles: [image]
+    init: true
+    environment:
+      SHOP_DB_PASSWORD: shop_dev
+      VERIFY_DATABASE_URL: postgresql://postgres:verify_dev@verify:5432/postgres
+    volumes:
+      - ./examples/pgsafe.docker.yaml:/etc/pgsafe.yaml:ro
+      - backups:/home/pgsafe
+    depends_on:
+      postgres:
+        condition: service_healthy
+      verify:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  backups:
 
 configs:
   seed:

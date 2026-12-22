@@ -1,0 +1,29 @@
+# Like pgsafe.dev.yaml, but for pgsafe running in Docker Compose.
+# Values ending in _env are the NAMES of environment variables.
+
+databases:
+  - name: shop
+    host: postgres
+    port: 5432
+    dbname: shop
+    user: shop
+    password_env: SHOP_DB_PASSWORD
+    checks:
+      - name: has-orders
+        sql: SELECT 1 FROM orders LIMIT 1
+        expect: non_empty
+      - name: order-count
+        sql: SELECT count(*) FROM orders
+        expect: equals
+        value: 500
+
+storage:
+  local:
+    path: ./backups
+
+verify:
+  enabled: true
+  url_env: VERIFY_DATABASE_URL
+
+retention:
+  keep_last: 3
