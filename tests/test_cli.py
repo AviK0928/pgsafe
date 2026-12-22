@@ -15,7 +15,6 @@ from test_verifier import FakeServer, fake_server, flip_byte, recorded, store_ba
 __all__ = ["fake_server"]  # a fixture, so pytest needs it here
 
 COMMANDS = ["backup", "verify", "run", "list", "restore", "prune"]
-STUBS = ["run", "prune"]
 
 runner = CliRunner()
 
@@ -65,13 +64,6 @@ def test_every_command_has_a_description() -> None:
         if command.callback and not command.help
     ]
     assert missing == []
-
-@pytest.mark.parametrize("command", STUBS)
-def test_stub_never_reports_success(command: str, tmp_path: Path) -> None:
-    result = runner.invoke(app, [command, "--config", write_config(tmp_path)])
-
-    assert result.exit_code == ExitCode.BACKUP_FAILED
-    assert "not implemented" in result.output
 
 @pytest.mark.parametrize("command", COMMANDS)
 def test_missing_config_is_a_config_error(command: str, tmp_path: Path) -> None:

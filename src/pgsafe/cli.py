@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 import typer
+from pydantic import SecretStr
 from pyrage.x25519 import Identity, Recipient
 from typer.core import TyperGroup
 from typer.exceptions import TyperException
@@ -26,7 +27,10 @@ from pgsafe.manifest import (
     list_manifests,
     read_manifest,
 )
+from pgsafe.notify import parse_heartbeat_url, parse_webhook_url, send_failure, send_heartbeat
 from pgsafe.postgres import PostgresError, Server, parse_server_url
+from pgsafe.pruner import prune_database
+from pgsafe.runner import RunResult, run_database
 from pgsafe.storage import create_storage
 from pgsafe.storage.base import ObjectNotFoundError, Storage, StorageError, check_key
 from pgsafe.verifier import BadBackupError, restore_backup, verify_backup
@@ -164,7 +168,44 @@ def verify(config: ConfigOption, key: KeyOption = None) -> None:
 """Do everything: backup, verify, prune and notify."""
 @app.command(help="Do everything: backup, verify, prune and notify.")
 def run(config: ConfigOption) -> None:
-    _not_implemented("run")
+    started = time.monotonic()
+    try:
+        settings = load_config(config)
+        webhook = _webhook(settings)
+        heartbeat = _heartbeat(settings)
+    except ConfigError as error:
+        _fail(str(error), ExitCode.CONFIG_ERROR)
+
+    try:
+        storage = create_storage(settings.storage)
+        recipient = _recipient(settings)
+        server = _verify_server(settings) if settings.verify.enabled else None
+        identity = _identity(settings) if settings.verify.enabled else None
+        jobs = [(db, resolve_secret(db.password_env)) for db in settings.databases]
+    except ConfigError as error:
+        if webhook:
+            _warn("failure webhook", send_failure(webhook, f"pgsafe run: not started: {error}"))
+        _fail(str(error), ExitCode.CONFIG_ERROR)
+
+    results = []
+    for database, password in jobs:
+        result = run_database(
+            database, password, storage, settings.retention, recipient, server, identity
+        )
+        typer.echo(_describe(result), err=result.error is not None)
+        results.append(result)
+
+    failed = [result for result in results if result.error is not None]
+    summary = _summary(results, time.monotonic() - started)
+    typer.echo(summary, err=bool(failed))
+    if not failed:
+        if heartbeat:
+            _warn("heartbeat", send_heartbeat(heartbeat))
+        return
+    if webhook:
+        details = [_describe(result)[:500] for result in failed]
+        _warn("failure webhook", send_failure(webhook, "\n".join([summary, *details])))
+    raise typer.Exit(_exit_code(failed))
 
 """Restore a backup into a real, empty database."""
 @app.command(help="Restore a backup into a real, empty database.")
@@ -209,8 +250,36 @@ def restore(
 
 """Delete backups that the retention policy no longer keeps."""
 @app.command(help="Delete backups that the retention policy no longer keeps.")
-def prune(config: ConfigOption) -> None:
-    _not_implemented("prune")
+def prune(
+    config: ConfigOption,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show what would be deleted, and delete nothing.")
+    ] = False,
+) -> None:
+    try:
+        settings = load_config(config)
+        storage = create_storage(settings.storage)
+    except ConfigError as error:
+        _fail(str(error), ExitCode.CONFIG_ERROR)
+
+    deleted = "would delete" if dry_run else "deleted"
+    failed = 0
+    for database in settings.databases:
+        try:
+            result = prune_database(storage, database.name, settings.retention, dry_run=dry_run)
+        except (ManifestError, StorageError, OSError) as error:
+            failed += 1
+            typer.echo(f"{database.name}: FAILED: {error}", err=True)
+            continue
+        for key in result.expired:
+            typer.echo(f"{database.name}: {deleted} {key}")
+        for key in result.unfinished:
+            typer.echo(f"{database.name}: {deleted} {key} (unfinished)")
+        count = len(result.expired) + len(result.unfinished)
+        typer.echo(f"{database.name}: {deleted} {count}, kept {result.kept}")
+
+    if failed:
+        _fail(f"{failed} of {len(settings.databases)} prunes failed", ExitCode.BACKUP_FAILED)
 
 def _recipient(settings: Config) -> Recipient | None:
     if not settings.encryption.enabled or settings.encryption.recipient_env is None:
@@ -290,9 +359,48 @@ def _format_size(size_bytes: int) -> str:
             return f"{size:.1f} {unit}"
     return f"{size / 1024:.1f} TiB"
 
-"""Fail loudly: a stub must never look like a successful backup."""
-def _not_implemented(command: str) -> NoReturn:
-    _fail(f"pgsafe {command}: not implemented yet", ExitCode.BACKUP_FAILED)
+def _webhook(settings: Config) -> SecretStr | None:
+    name = settings.notify.webhook_url_env
+    return parse_webhook_url(name, resolve_secret(name)) if name else None
+
+def _heartbeat(settings: Config) -> SecretStr | None:
+    name = settings.notify.heartbeat_url_env
+    return parse_heartbeat_url(name, resolve_secret(name)) if name else None
+
+"""One line about one database."""
+def _describe(result: RunResult) -> str:
+    if result.error is not None:
+        return f"{result.db}: FAILED at {result.failed_step}: {result.error}"
+    parts = [f"{result.db}: ok"]
+    if result.manifest:
+        verified = result.manifest.verification.status == "passed"
+        parts.append(_format_size(result.manifest.size_bytes))
+        parts.append("verified" if verified else "not verified")
+    if result.pruned:
+        parts.append(f"deleted {len(result.pruned.expired) + len(result.pruned.unfinished)}")
+        parts.append(f"kept {result.pruned.kept}")
+    if result.manifest:
+        parts.append(result.manifest.dump_key)
+    return ", ".join(parts)
+
+"""One line about the whole run."""
+def _summary(results: list[RunResult], seconds: float) -> str:
+    failed = [f"{result.db} ({result.failed_step})" for result in results if result.failed_step]
+    text = f"pgsafe run: {len(results) - len(failed)} of {len(results)} databases ok"
+    text += f" in {seconds:.1f}s"
+    return f"{text}, failed: {', '.join(failed)}" if failed else text
+
+"""The most serious failure decides: no backup, then an unproven one, then a failed prune."""
+def _exit_code(failed: list[RunResult]) -> ExitCode:
+    steps = {result.failed_step for result in failed}
+    if "backup" not in steps and "verify" in steps:
+        return ExitCode.VERIFICATION_FAILED
+    return ExitCode.BACKUP_FAILED
+
+"""Report a notification that wasn't sent. It never changes the exit code."""
+def _warn(what: str, problem: str | None) -> None:
+    if problem is not None:
+        typer.echo(f"warning: could not send the {what}: {problem}", err=True)
 
 def _fail(message: str, code: ExitCode) -> NoReturn:
     typer.echo(message, err=True)

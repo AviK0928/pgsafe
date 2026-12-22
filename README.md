@@ -3,8 +3,7 @@
 Backups you never tested are not backups. pgsafe takes them, restores them, and
 tells you when they are broken.
 
-**Status:** early development. `backup`, `list`, `verify` and `restore` work. `run` and
-`prune` exit with an error until they are implemented.
+**Status:** version 0.1.0. All commands work. Docker image and scheduling come next.
 
 ## Development
 
@@ -55,6 +54,37 @@ uv run --env-file .env pgsafe list --config examples/pgsafe.dev.yaml
 Each backup is a `.dump` file (`.dump.age` if encrypted) with a `.manifest.json` next to
 it. The manifest is written last, so a dump without one is unfinished and isn't listed.
 
+### Run
+
+```bash
+uv run --env-file .env pgsafe run --config examples/pgsafe.dev.yaml
+```
+
+This is the command to schedule. For each database it takes a backup, verifies that backup
+(if `verify.enabled` is true) and then prunes old ones. If a step fails, the remaining steps
+are skipped for that database, so old backups are only deleted after a good new one. The
+other databases still run. The last line of the output sums up the run.
+
+### Notifications
+
+Both are optional, and only `pgsafe run` sends them:
+
+```yaml
+notify:
+  webhook_url_env: WEBHOOK_URL
+  heartbeat_url_env: HEARTBEAT_URL
+```
+
+- **Webhook:** a Discord message when something failed. Create the URL in Discord under
+  Server Settings > Integrations > Webhooks. The message includes the error text, which can
+  contain host names and the result of a failed check.
+- **Heartbeat:** a GET request after a run without failures, for a monitor such as
+  healthchecks.io that raises the alarm when it stops hearing from you. This also covers
+  what the webhook can't: a machine that is off, or a config file that can't be read.
+
+Each is tried up to 3 times, with a timeout of 5 seconds. If it still fails, you get a
+warning in the output, but the exit code stays the same.
+
 ### Verify
 
 `pgsafe verify` takes the newest backup of every database, or the one given with `--key`:
@@ -80,6 +110,28 @@ The throwaway server:
 The temporary file is not encrypted, and needs as much space as the dump. Set `TMPDIR` to
 put it on another disk.
 
+### Prune
+
+```bash
+uv run --env-file .env pgsafe prune --config examples/pgsafe.dev.yaml --dry-run
+```
+
+Leave out `--dry-run` to delete. A backup is kept if at least one rule wants it:
+
+| Setting | Keeps |
+|---|---|
+| `keep_last` | the newest backups |
+| `keep_daily` | the newest backup of each of the last days that have one |
+| `keep_weekly` | the same for weeks, starting on Monday |
+| `keep_monthly` | the same for months |
+
+- Days, weeks and months are in UTC. Those without a backup don't count, so nothing expires
+  just because new backups stopped.
+- The newest verified backup is always kept.
+- Failed backups don't count for any rule. They are deleted once a newer backup passes.
+- Dumps without a manifest are unfinished. They are deleted after one day.
+- Backups of databases that are no longer in the config are never touched.
+
 ### Restore
 
 Create an empty database, put its URL in an environment variable, and pass that variable's
@@ -103,6 +155,9 @@ grants are not restored.
 | Code | Meaning |
 |---|---|
 | 0 | OK |
-| 1 | Backup or restore failed |
+| 1 | Backup, restore or prune failed |
 | 2 | Verification failed, or the backup to restore is corrupt |
 | 3 | Config error, mistyped command, or `restore` without `--yes` |
+
+If several databases fail in one `pgsafe run`, a failed backup decides the code first, then
+a failed verification, then a failed prune.
