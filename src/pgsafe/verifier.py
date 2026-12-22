@@ -146,11 +146,11 @@ def _throwaway_database(server: Server) -> Iterator[dict[str, str]]:
     try:
         query(server.env(), f"CREATE DATABASE {name} TEMPLATE template0")
         yield server.env(name)
-    except BaseException:
+        query(server.env(), drop)
+    except BaseException:  # also if we are stopped during the drop above
         with suppress(PostgresError):
             query(server.env(), drop)
         raise
-    query(server.env(), drop)
 
 """Restore everything except what refers to roles and disks of the original server."""
 def _pg_restore(env: dict[str, str], dump: IO[bytes], *options: str) -> None:

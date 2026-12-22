@@ -3,7 +3,8 @@
 Backups you never tested are not backups. pgsafe takes them, restores them, and
 tells you when they are broken.
 
-**Status:** version 0.2.0. All commands work, also as a Docker image. Scheduling comes next.
+**Status:** version 0.3.0. All commands work, also as a Docker image, and `deploy/vm/` runs them
+every night on a VM.
 
 ## Docker image
 
@@ -13,13 +14,14 @@ contains the Postgres 17 client tools, for source servers up to version 17:
 ```bash
 docker run --rm --init --env-file .env \
   -v "$PWD/pgsafe.yaml:/etc/pgsafe.yaml:ro" \
-  ghcr.io/avik0928/pgsafe:0.2.0 run --config /etc/pgsafe.yaml
+  ghcr.io/avik0928/pgsafe:0.3.0 run --config /etc/pgsafe.yaml
 ```
 
 - Inside a container, `localhost` is the container itself. Use names or addresses that can be
   reached from there, in the config and in `VERIFY_DATABASE_URL`.
 - The user in the container must be able to read the config file.
-- Always use `--init`. Without it, `docker stop` has to wait and then kill pgsafe.
+- Add `--stop-timeout 60`, so that `docker stop` leaves enough time to clean up. The default is
+  10 seconds.
 
 Build it yourself and try it on the dev databases:
 
@@ -29,7 +31,35 @@ docker compose -f docker-compose.dev.yaml run --rm pgsafe run --config /etc/pgsa
 ```
 
 For newer servers, add `--build-arg PG_MAJOR=18` to the build. A release is made by pushing a
-tag such as `v0.2.0` that matches the version in `pyproject.toml`.
+tag such as `v0.3.0` that matches the version in `pyproject.toml`.
+
+## Run it on a VM
+
+`deploy/vm/` has everything for one Ubuntu VM: a Compose file with a demo database, a config
+for R2, a systemd service and timer, and a script that sets it all up. Copy the folder to the
+VM and run the script there:
+
+```bash
+scp -r deploy/vm ubuntu@VM_ADDRESS:pgsafe-vm
+ssh ubuntu@VM_ADDRESS
+sudo bash pgsafe-vm/bootstrap.sh
+```
+
+The first time, it stops and lists the values to fill in, in `/opt/pgsafe/.env` and
+`/opt/pgsafe/pgsafe.yaml`. Then run it again. It never overwrites those two files, so it is
+also the way to install an update.
+
+```bash
+systemctl list-timers pgsafe.timer          # when is the next run?
+sudo systemctl start pgsafe.service         # run now, and wait for the result
+journalctl -u pgsafe.service -n 50          # what happened?
+cd /opt/pgsafe
+sudo docker compose run --rm pgsafe list    # any other command
+```
+
+- The timer runs at 02:30 in India. If the VM was off, it runs as soon as it is back.
+- Each run gets a new verify server, which is deleted afterwards.
+- No ports are published. Only SSH has to be open.
 
 ## Development
 
@@ -67,6 +97,8 @@ One YAML file describes what to back up and where. Start from an example:
 Settings ending in `_env` hold the **name** of an environment variable, never the
 secret itself. Unknown settings are errors, so a typo can't be silently ignored.
 
+Instead of passing `--config` each time, you can set `PGSAFE_CONFIG` to the path.
+
 ## Usage
 
 `pg_dump`, `pg_restore` and `psql` must be installed, and at least as new as the server.
@@ -91,6 +123,10 @@ This is the command to schedule. For each database it takes a backup, verifies t
 are skipped for that database, so old backups are only deleted after a good new one. The
 other databases still run. The last line of the output sums up the run.
 
+If it is told to stop (SIGTERM, for example from `systemctl stop` or `docker stop`), it first
+removes the unfinished dump and the throwaway database, and sends the failure webhook. Then
+it exits with 143. A backup that was already finished stays, but isn't verified.
+
 ### Notifications
 
 Both are optional, and only `pgsafe run` sends them:
@@ -101,9 +137,9 @@ notify:
   heartbeat_url_env: HEARTBEAT_URL
 ```
 
-- **Webhook:** a Discord message when something failed. Create the URL in Discord under
-  Server Settings > Integrations > Webhooks. The message includes the error text, which can
-  contain host names and the result of a failed check.
+- **Webhook:** a Discord message when something failed or the run was stopped. Create the URL
+  in Discord under Server Settings > Integrations > Webhooks. The message includes the error
+  text, which can contain host names and the result of a failed check.
 - **Heartbeat:** a GET request after a run without failures, for a monitor such as
   healthchecks.io that raises the alarm when it stops hearing from you. This also covers
   what the webhook can't: a machine that is off, or a config file that can't be read.
@@ -184,6 +220,7 @@ grants are not restored.
 | 1 | Backup, restore or prune failed |
 | 2 | Verification failed, or the backup to restore is corrupt |
 | 3 | Config error, mistyped command, or `restore` without `--yes` |
+| 143 | Stopped by SIGTERM |
 
 If several databases fail in one `pgsafe run`, a failed backup decides the code first, then
 a failed verification, then a failed prune.

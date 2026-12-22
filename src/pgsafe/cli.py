@@ -31,6 +31,7 @@ from pgsafe.notify import parse_heartbeat_url, parse_webhook_url, send_failure, 
 from pgsafe.postgres import PostgresError, Server, parse_server_url
 from pgsafe.pruner import prune_database
 from pgsafe.runner import RunResult, run_database
+from pgsafe.signals import Terminated, raise_on_sigterm
 from pgsafe.storage import create_storage
 from pgsafe.storage.base import ObjectNotFoundError, Storage, StorageError, check_key
 from pgsafe.verifier import BadBackupError, restore_backup, verify_backup
@@ -42,6 +43,7 @@ class ExitCode(IntEnum):
     BACKUP_FAILED = 1
     VERIFICATION_FAILED = 2
     CONFIG_ERROR = 3
+    TERMINATED = 143
 
 class _Commands(TyperGroup):
     def make_context(self, *args: Any, **kwargs: Any) -> Any:
@@ -53,7 +55,8 @@ class _Commands(TyperGroup):
 
     def invoke(self, *args: Any, **kwargs: Any) -> Any:
         try:
-            return super().invoke(*args, **kwargs)
+            with raise_on_sigterm():
+                return super().invoke(*args, **kwargs)
         except TyperException as error:
             error.exit_code = ExitCode.CONFIG_ERROR
             raise
@@ -77,6 +80,7 @@ ConfigOption = Annotated[
     typer.Option(
         "--config",
         "-c",
+        envvar="PGSAFE_CONFIG",
         help="Path to the YAML config file.",
         callback=_require_config,
     ),
@@ -187,13 +191,21 @@ def run(config: ConfigOption) -> None:
             _warn("failure webhook", send_failure(webhook, f"pgsafe run: not started: {error}"))
         _fail(str(error), ExitCode.CONFIG_ERROR)
 
-    results = []
-    for database, password in jobs:
-        result = run_database(
-            database, password, storage, settings.retention, recipient, server, identity
-        )
-        typer.echo(_describe(result), err=result.error is not None)
-        results.append(result)
+    results: list[RunResult] = []
+    try:
+        for database, password in jobs:
+            result = run_database(
+                database, password, storage, settings.retention, recipient, server, identity
+            )
+            typer.echo(_describe(result), err=result.error is not None)
+            results.append(result)
+    except Terminated:
+        stopped = f"pgsafe run: stopped by SIGTERM, {len(results)} of {len(jobs)} databases done"
+        failures = [_describe(result)[:500] for result in results if result.error is not None]
+        typer.echo(stopped, err=True)
+        if webhook:
+            _warn("failure webhook", send_failure(webhook, "\n".join([stopped, *failures])))
+        raise
 
     failed = [result for result in results if result.error is not None]
     summary = _summary(results, time.monotonic() - started)
